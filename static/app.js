@@ -3,7 +3,15 @@ const API = "/api";
 
 let workflows = [];
 let selectedWorkflowId = null;
-let creatingWorkflow = false;
+
+const AGENT_DEFS = [
+    { key: "qa", label: "QA Agent", statusKey: "qa" },
+    { key: "fix", label: "Fix Agent", statusKey: "fix_proposal" },
+    { key: "build", label: "Build Agent", statusKey: "build" },
+    { key: "test", label: "Test Generation", statusKey: "test_proposal" },
+    { key: "retest", label: "Retesting Agent", statusKey: "retest" },
+    { key: "security", label: "Security Agent", statusKey: "security" }
+];
 
 /* =========================================
    API REQUEST HANDLER
@@ -31,8 +39,6 @@ async function apiRequest(path, options = {}) {
             "Server returned an invalid JSON response."
         );
     }
-
-    console.log(`API RESPONSE [${path}]:`, data);
 
     if (!response.ok) {
         throw new Error(
@@ -86,6 +92,43 @@ function extractWorkflowList(data) {
     return [];
 }
 
+function workflowState(workflow) {
+    const state = workflow?.state_json;
+
+    if (state && typeof state === "object") {
+        return state;
+    }
+
+    return {};
+}
+
+function collectFindings(workflow) {
+    const state = workflowState(workflow);
+    const findings = [];
+
+    const qaFindings = state.qa?.findings;
+    if (Array.isArray(qaFindings)) {
+        findings.push(...qaFindings);
+    }
+
+    const reportFindings = state.report?.qa_findings;
+    if (Array.isArray(reportFindings) && !qaFindings) {
+        findings.push(...reportFindings);
+    }
+
+    const securityFindings = state.security?.findings;
+    if (Array.isArray(securityFindings)) {
+        for (const item of securityFindings) {
+            findings.push({
+                ...item,
+                source: item.source || "security"
+            });
+        }
+    }
+
+    return findings;
+}
+
 
 /* =========================================
    DOM HELPERS
@@ -103,196 +146,85 @@ function getElement(...ids) {
     return null;
 }
 
-function showMessage(message, type = "info") {
-    const element = getElement(
-        "message",
-        "notification",
-        "statusMessage"
-    );
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function showToast(message) {
+    const toast = getElement("toast");
+
+    if (!toast) {
+        console.log(message);
+        return;
+    }
+
+    toast.textContent = message;
+    toast.classList.add("show");
+
+    window.clearTimeout(showToast._timer);
+    showToast._timer = window.setTimeout(() => {
+        toast.classList.remove("show");
+    }, 3200);
+}
+
+function setText(id, value) {
+    const element = getElement(id);
 
     if (element) {
-        element.textContent = message;
-        element.dataset.type = type;
-        element.style.display = "block";
-    } else {
-        console.log(`[${type}] ${message}`);
+        element.textContent = value;
     }
 }
 
 
 /* =========================================
-   REPOSITORY INPUT HELPERS
+   NAVIGATION
 ========================================= */
 
-function getRepositoryUrl() {
-    const input = getElement(
-        "repositoryUrl",
-        "githubUrl",
-        "repoUrl",
-        "repository_url"
-    );
+function showSection(sectionId) {
+    const sections = document.querySelectorAll(".page-section");
 
-    return input ? input.value.trim() : "";
+    sections.forEach((section) => {
+        section.hidden = section.id !== sectionId;
+    });
+
+    document.querySelectorAll(".nav-link").forEach((link) => {
+        link.classList.toggle(
+            "active",
+            link.dataset.section === sectionId
+        );
+    });
+
+    const titles = {
+        overview: "Quality overview",
+        workflows: "Workflows",
+        agents: "Agent control",
+        findings: "Bug findings",
+        approvals: "Approval center",
+        reports: "QA reports",
+        workflowDetail: "Workflow details"
+    };
+
+    setText("pageName", (sectionId || "overview").toUpperCase());
+    setText("pageTitle", titles[sectionId] || "Quality overview");
 }
 
-function getBranch() {
-    const input = getElement(
-        "branch",
-        "branchName"
-    );
+function syncHash() {
+    const hash = (window.location.hash || "#overview").slice(1);
+    const allowed = new Set([
+        "overview",
+        "workflows",
+        "agents",
+        "findings",
+        "approvals",
+        "reports",
+        "workflowDetail"
+    ]);
 
-    return input?.value.trim() || "main";
-}
-
-function validateGitHubUrl(url) {
-    try {
-        const parsed = new URL(url);
-
-        const parts = parsed.pathname
-            .split("/")
-            .filter(Boolean);
-
-        return (
-            parsed.hostname.toLowerCase() === "github.com" &&
-            parts.length >= 2
-        );
-
-    } catch {
-        return false;
-    }
-}
-
-
-/* =========================================
-   CREATE WORKFLOW
-========================================= */
-
-async function createWorkflow(event) {
-
-    if (event) {
-        event.preventDefault();
-    }
-
-    // Prevent duplicate workflow creation
-    if (creatingWorkflow) {
-        return;
-    }
-
-    const repositoryUrl = getRepositoryUrl();
-
-    if (!repositoryUrl) {
-        showMessage(
-            "Please enter a GitHub repository URL.",
-            "error"
-        );
-        return;
-    }
-
-    if (!validateGitHubUrl(repositoryUrl)) {
-        showMessage(
-            "Please enter a valid GitHub repository URL.",
-            "error"
-        );
-        return;
-    }
-
-    creatingWorkflow = true;
-
-    const button = getElement(
-        "runButton",
-        "createWorkflowButton",
-        "startWorkflowButton"
-    );
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Starting analysis...";
-    }
-
-    showMessage(
-        "Creating repository analysis workflow...",
-        "info"
-    );
-
-    try {
-
-        // Send request to backend
-        const data = await apiRequest("/workflows", {
-            method: "POST",
-
-            body: JSON.stringify({
-                repository_url: repositoryUrl,
-                branch: getBranch()
-            })
-        });
-
-        console.log(
-            "Workflow creation response:",
-            data
-        );
-
-        // Extract workflow ID
-        const workflowId = extractWorkflowId(data);
-
-        if (!workflowId) {
-
-            console.error(
-                "Workflow ID missing from response:",
-                data
-            );
-
-            throw new Error(
-                "Workflow was created, but the server response did not contain a recognizable workflow ID. Check the API response in the console."
-            );
-        }
-
-        // Save selected workflow
-        selectedWorkflowId = workflowId;
-
-        // Success notification
-        showMessage(
-            `Workflow created successfully! ID: ${workflowId}`,
-            "success"
-        );
-
-        console.log(
-            "Created workflow ID:",
-            workflowId
-        );
-
-        // Refresh workflow list
-        await loadWorkflows();
-
-        // Load workflow details
-        if (
-            typeof window.loadWorkflowDetails === "function"
-        ) {
-            await window.loadWorkflowDetails(workflowId);
-        }
-
-        return data;
-
-    } catch (error) {
-
-        console.error(
-            "Workflow creation failed:",
-            error
-        );
-
-        showMessage(
-            error.message || "Unable to create workflow.",
-            "error"
-        );
-
-    } finally {
-
-        creatingWorkflow = false;
-
-        if (button) {
-            button.disabled = false;
-            button.textContent = "Start repository analysis";
-        }
-    }
+    showSection(allowed.has(hash) ? hash : "overview");
 }
 
 
@@ -301,34 +233,23 @@ async function createWorkflow(event) {
 ========================================= */
 
 async function loadWorkflows() {
-
     try {
-
         const data = await apiRequest("/workflows");
 
         workflows = extractWorkflowList(data);
 
-        console.log(
-            "Loaded workflows:",
-            workflows
-        );
+        // #region agent log
+        fetch('http://127.0.0.1:7515/ingest/747c7507-0d23-414b-a4ef-8b041e2eaa7f',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5eaa0b'},body:JSON.stringify({sessionId:'5eaa0b',runId:'post-fix',hypothesisId:'C',location:'app.js:loadWorkflows',message:'workflows loaded for dashboard',data:{count:workflows.length},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
 
         renderWorkflows(workflows);
+        refreshDashboard();
 
         return workflows;
 
     } catch (error) {
-
-        console.error(
-            "Unable to load workflows:",
-            error
-        );
-
-        showMessage(
-            error.message,
-            "error"
-        );
-
+        console.error("Unable to load workflows:", error);
+        showToast(error.message || "Unable to load workflows.");
         return [];
     }
 }
@@ -339,119 +260,398 @@ async function loadWorkflows() {
 ========================================= */
 
 function renderWorkflows(items) {
+    const container = getElement("workflowTable");
 
-    const container = getElement(
-        "workflowList",
-        "workflowsList",
-        "workflows"
+    // #region agent log
+    fetch('http://127.0.0.1:7515/ingest/747c7507-0d23-414b-a4ef-8b041e2eaa7f',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5eaa0b'},body:JSON.stringify({sessionId:'5eaa0b',runId:'post-fix',hypothesisId:'C',location:'app.js:renderWorkflows',message:'renderWorkflows container lookup',data:{itemCount:Array.isArray(items)?items.length:null,foundContainer:Boolean(container),foundId:container?container.id:null,hasWorkflowTable:Boolean(document.getElementById('workflowTable'))},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+
+    setText(
+        "workflowCount",
+        `${items.length} workflow${items.length === 1 ? "" : "s"}`
     );
 
     if (!container) {
         return;
     }
 
-    container.innerHTML = "";
-
     if (!items.length) {
-        container.textContent = "No workflows found.";
+        container.innerHTML = `<div class="empty-state">No workflows yet.</div>`;
         return;
     }
 
-    items.forEach(workflow => {
-
+    const rows = items.map((workflow) => {
         const id = extractWorkflowId(workflow);
-
-        if (!id) {
-            return;
-        }
-
-        const card = document.createElement("div");
-
-        card.className = "workflow-card";
-
-        // Repository title
-        const title = document.createElement("h3");
-
-        title.textContent =
+        const repo = escapeHtml(
             workflow.repository_url ||
-            workflow.github_url ||
-            workflow.repository ||
-            workflow.url ||
-            "Repository workflow";
+            workflowState(workflow).local_path ||
+            "Repository"
+        );
+        const status = escapeHtml(workflow.status || "unknown");
 
-        // Workflow status
-        const status = document.createElement("p");
+        return `
+            <tr>
+                <td><code>${escapeHtml(id)}</code></td>
+                <td>${repo}</td>
+                <td><span class="status-chip">${status}</span></td>
+                <td>${escapeHtml(workflow.branch || "-")}</td>
+                <td>${escapeHtml(workflow.updated_at || workflow.created_at || "-")}</td>
+                <td>
+                    <button class="btn btn-quiet" data-action="view" data-id="${escapeHtml(id)}">View</button>
+                    ${
+                        workflow.status === "awaiting_approval"
+                            ? `<button class="btn btn-primary" data-action="approve" data-id="${escapeHtml(id)}">Approve</button>
+                               <button class="btn btn-danger" data-action="reject" data-id="${escapeHtml(id)}">Reject</button>`
+                            : ""
+                    }
+                    <button class="btn btn-quiet" data-action="delete" data-id="${escapeHtml(id)}">Delete</button>
+                </td>
+            </tr>
+        `;
+    }).join("");
 
-        status.textContent =
-            `Status: ${workflow.status || "unknown"}`;
+    container.innerHTML = `
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Repository</th>
+                    <th>Status</th>
+                    <th>Branch</th>
+                    <th>Updated</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+        </table>
+    `;
 
-        // Workflow ID
-        const idText = document.createElement("small");
+    container.querySelectorAll("button[data-action]").forEach((button) => {
+        button.addEventListener("click", async () => {
+            const id = button.dataset.id;
+            const action = button.dataset.action;
 
-        idText.textContent = `Workflow ID: ${id}`;
+            if (action === "view") {
+                await loadWorkflowDetails(id);
+                return;
+            }
 
-        // Details button
-        const detailsButton = document.createElement("button");
+            if (action === "approve") {
+                await approveWorkflow(id, true);
+                return;
+            }
 
-        detailsButton.textContent = "View Details";
+            if (action === "reject") {
+                await approveWorkflow(id, false);
+                return;
+            }
 
-        detailsButton.addEventListener("click", () => {
-
-            selectedWorkflowId = id;
-
-            loadWorkflowDetails(id);
-
+            if (action === "delete") {
+                await cancelWorkflow(id);
+            }
         });
+    });
+}
 
-        card.append(
-            title,
-            status,
-            idText,
-            detailsButton
+
+/* =========================================
+   DASHBOARD REFRESH
+========================================= */
+
+function refreshDashboard() {
+    const pending = workflows.filter(
+        (item) => item.status === "awaiting_approval"
+    );
+
+    let bugCount = 0;
+    let criticalCount = 0;
+    const withReports = [];
+
+    for (const workflow of workflows) {
+        const findings = collectFindings(workflow);
+        bugCount += findings.length;
+        criticalCount += findings.filter(
+            (item) => String(item.severity || "").toLowerCase() === "critical"
+        ).length;
+
+        if (workflowState(workflow).report || workflow.status === "completed") {
+            withReports.push(workflow);
+        }
+    }
+
+    setText("statWorkflows", String(workflows.length));
+    setText("statBugs", String(bugCount));
+    setText("statCritical", String(criticalCount));
+    setText("statApprovals", String(pending.length));
+
+    const badge = getElement("approvalBadge");
+    if (badge) {
+        if (pending.length) {
+            badge.hidden = false;
+            badge.textContent = String(pending.length);
+        } else {
+            badge.hidden = true;
+        }
+    }
+
+    // #region agent log
+    fetch('http://127.0.0.1:7515/ingest/747c7507-0d23-414b-a4ef-8b041e2eaa7f',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5eaa0b'},body:JSON.stringify({sessionId:'5eaa0b',runId:'post-fix',hypothesisId:'D',location:'app.js:refreshDashboard',message:'dashboard stats refreshed',data:{workflows:workflows.length,bugs:bugCount,critical:criticalCount,pending:pending.length,reports:withReports.length},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+
+    renderRecentWorkflows(workflows.slice(0, 6));
+    renderApprovals(pending);
+    renderReports(withReports);
+    renderAgentPanels(workflows);
+    populateFindingSelector(workflows);
+}
+
+function renderRecentWorkflows(items) {
+    const container = getElement("recentWorkflows");
+
+    if (!container) {
+        return;
+    }
+
+    if (!items.length) {
+        container.innerHTML = `<div class="empty-state">No workflows yet.</div>`;
+        return;
+    }
+
+    container.innerHTML = items.map((workflow) => {
+        const id = extractWorkflowId(workflow);
+        const repo = escapeHtml(
+            workflow.repository_url || "Repository"
         );
 
-        // Approval buttons
-        if (workflow.status === "awaiting_approval") {
+        return `
+            <button class="recent-item" data-id="${escapeHtml(id)}">
+                <div>
+                    <b>${repo}</b>
+                    <small>${escapeHtml(workflow.status || "unknown")}</small>
+                </div>
+                <span>${escapeHtml(id).slice(0, 8)}</span>
+            </button>
+        `;
+    }).join("");
 
-            const approveButton =
-                document.createElement("button");
-
-            approveButton.textContent = "Approve";
-
-            approveButton.addEventListener("click", () => {
-                approveWorkflow(id, true);
-            });
-
-            const rejectButton =
-                document.createElement("button");
-
-            rejectButton.textContent = "Reject";
-
-            rejectButton.addEventListener("click", () => {
-                approveWorkflow(id, false);
-            });
-
-            card.append(
-                approveButton,
-                rejectButton
-            );
-        }
-
-        // Cancel button
-        const cancelButton =
-            document.createElement("button");
-
-        cancelButton.textContent = "Cancel";
-
-        cancelButton.addEventListener("click", () => {
-            cancelWorkflow(id);
+    container.querySelectorAll("button[data-id]").forEach((button) => {
+        button.addEventListener("click", () => {
+            loadWorkflowDetails(button.dataset.id);
         });
-
-        card.appendChild(cancelButton);
-
-        container.appendChild(card);
-
     });
+}
+
+function renderApprovals(pending) {
+    const container = getElement("approvalList");
+
+    if (!container) {
+        return;
+    }
+
+    if (!pending.length) {
+        container.innerHTML = `<div class="empty-state">No pending approvals.</div>`;
+        return;
+    }
+
+    container.innerHTML = pending.map((workflow) => {
+        const id = extractWorkflowId(workflow);
+        const state = workflowState(workflow);
+        const proposal =
+            state.fix_proposal ||
+            state.test_proposal ||
+            {};
+
+        return `
+            <section class="panel">
+                <div class="panel-heading">
+                    <div>
+                        <h3>${escapeHtml(workflow.repository_url || "Workflow")}</h3>
+                        <small class="muted">${escapeHtml(id)}</small>
+                    </div>
+                    <span class="status-chip status-warning">AWAITING APPROVAL</span>
+                </div>
+                <pre class="code-block">${escapeHtml(JSON.stringify(proposal, null, 2).slice(0, 4000))}</pre>
+                <div class="top-actions">
+                    <button class="btn btn-primary" data-action="approve" data-id="${escapeHtml(id)}">Approve</button>
+                    <button class="btn btn-danger" data-action="reject" data-id="${escapeHtml(id)}">Reject</button>
+                    <button class="btn btn-quiet" data-action="view" data-id="${escapeHtml(id)}">Inspect</button>
+                </div>
+            </section>
+        `;
+    }).join("");
+
+    container.querySelectorAll("button[data-action]").forEach((button) => {
+        button.addEventListener("click", async () => {
+            const id = button.dataset.id;
+
+            if (button.dataset.action === "view") {
+                await loadWorkflowDetails(id);
+                return;
+            }
+
+            await approveWorkflow(
+                id,
+                button.dataset.action === "approve"
+            );
+        });
+    });
+}
+
+function renderReports(items) {
+    const container = getElement("reportList");
+
+    if (!container) {
+        return;
+    }
+
+    if (!items.length) {
+        container.innerHTML = `<div class="empty-state">No reports available yet.</div>`;
+        return;
+    }
+
+    container.innerHTML = items.map((workflow) => {
+        const id = extractWorkflowId(workflow);
+        const report = workflowState(workflow).report || {
+            status: workflow.status,
+            note: "Full report object not stored yet."
+        };
+
+        return `
+            <article class="panel">
+                <div class="panel-heading">
+                    <div>
+                        <h3>${escapeHtml(workflow.repository_url || "Workflow report")}</h3>
+                        <small class="muted">${escapeHtml(id)}</small>
+                    </div>
+                    <button class="btn btn-quiet" data-download="${escapeHtml(id)}">Export JSON</button>
+                </div>
+                <pre class="code-block">${escapeHtml(JSON.stringify(report, null, 2).slice(0, 3500))}</pre>
+            </article>
+        `;
+    }).join("");
+
+    container.querySelectorAll("button[data-download]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const workflow = workflows.find(
+                (item) => extractWorkflowId(item) === button.dataset.download
+            );
+
+            if (!workflow) {
+                return;
+            }
+
+            const blob = new Blob(
+                [JSON.stringify(workflowState(workflow).report || workflow, null, 2)],
+                { type: "application/json" }
+            );
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `nexus-report-${button.dataset.download}.json`;
+            link.click();
+            URL.revokeObjectURL(url);
+        });
+    });
+}
+
+function renderAgentPanels(items) {
+    const overview = getElement("overviewAgents");
+    const directory = getElement("agentDirectory");
+
+    const latest = items[0];
+    const state = latest ? workflowState(latest) : {};
+
+    const cards = AGENT_DEFS.map((agent) => {
+        const present = latest ? Boolean(state[agent.statusKey]) : false;
+        const status = !latest
+            ? "idle"
+            : present
+                ? "completed"
+                : (latest.status || "running");
+
+        return `
+            <article class="panel">
+                <div class="panel-heading">
+                    <div>
+                        <span class="section-kicker">${escapeHtml(agent.key.toUpperCase())}</span>
+                        <h3>${escapeHtml(agent.label)}</h3>
+                    </div>
+                    <span class="status-chip">${escapeHtml(status)}</span>
+                </div>
+                <p class="muted">Based on the latest workflow state.</p>
+            </article>
+        `;
+    }).join("");
+
+    if (overview) {
+        overview.innerHTML = cards;
+    }
+
+    if (directory) {
+        directory.innerHTML = cards;
+    }
+}
+
+function populateFindingSelector(items) {
+    const select = getElement("findingWorkflow");
+
+    if (!select) {
+        return;
+    }
+
+    const current = select.value;
+
+    select.innerHTML = `<option value="">Select workflow</option>` +
+        items.map((workflow) => {
+            const id = extractWorkflowId(workflow);
+            return `<option value="${escapeHtml(id)}">${escapeHtml(workflow.repository_url || id)}</option>`;
+        }).join("");
+
+    if (current) {
+        select.value = current;
+        renderFindingsForWorkflow(current);
+    }
+}
+
+function renderFindingsForWorkflow(workflowId) {
+    const container = getElement("findingsList");
+    const workflow = workflows.find(
+        (item) => extractWorkflowId(item) === workflowId
+    );
+
+    if (!container) {
+        return;
+    }
+
+    if (!workflow) {
+        container.innerHTML = `<div class="empty-state">Select a workflow to view its findings.</div>`;
+        setText("findingCount", "0 findings");
+        return;
+    }
+
+    const findings = collectFindings(workflow);
+    setText(
+        "findingCount",
+        `${findings.length} finding${findings.length === 1 ? "" : "s"}`
+    );
+
+    if (!findings.length) {
+        container.innerHTML = `<div class="empty-state">No findings recorded for this workflow.</div>`;
+        return;
+    }
+
+    container.innerHTML = findings.map((finding) => `
+        <article class="panel">
+            <div class="panel-heading">
+                <div>
+                    <h3>${escapeHtml(finding.issue || finding.title || "Finding")}</h3>
+                    <small class="muted">${escapeHtml(finding.file || finding.affected_file || "unknown file")}</small>
+                </div>
+                <span class="status-chip">${escapeHtml(finding.severity || "info")}</span>
+            </div>
+            <p>${escapeHtml(finding.evidence || finding.detail || finding.recommendation || "")}</p>
+        </article>
+    `).join("");
 }
 
 
@@ -460,56 +660,47 @@ function renderWorkflows(items) {
 ========================================= */
 
 async function loadWorkflowDetails(workflowId) {
-
     if (!workflowId) {
-
-        showMessage(
-            "Missing workflow ID.",
-            "error"
-        );
-
+        showToast("Missing workflow ID.");
         return;
     }
 
     try {
-
         const data = await apiRequest(
             `/workflows/${encodeURIComponent(workflowId)}`
         );
 
-        const container = getElement(
-            "workflowDetails",
-            "workflow-details",
-            "details"
-        );
-
-        if (container) {
-
-            container.textContent =
-                JSON.stringify(data, null, 2);
-
-        }
-
         selectedWorkflowId = workflowId;
 
-        console.log(
-            "Workflow details loaded:",
-            data
-        );
+        const detail = getElement("detailContent");
+        const subtitle = getElement("detailSubtitle");
+
+        if (subtitle) {
+            subtitle.textContent =
+                data.workflow?.repository_url ||
+                workflowId;
+        }
+
+        if (detail) {
+            detail.innerHTML = `
+                <section class="panel">
+                    <div class="panel-heading">
+                        <h3>Workflow snapshot</h3>
+                        <span class="status-chip">${escapeHtml(data.workflow?.status || "unknown")}</span>
+                    </div>
+                    <pre class="code-block">${escapeHtml(JSON.stringify(data, null, 2))}</pre>
+                </section>
+            `;
+        }
+
+        window.location.hash = "#workflowDetail";
+        showSection("workflowDetail");
 
         return data;
 
     } catch (error) {
-
-        console.error(
-            "Workflow details error:",
-            error
-        );
-
-        showMessage(
-            error.message,
-            "error"
-        );
+        console.error("Workflow details error:", error);
+        showToast(error.message);
     }
 }
 
@@ -523,24 +714,16 @@ async function approveWorkflow(
     approved,
     comment = ""
 ) {
-
     if (!workflowId) {
-
-        showMessage(
-            "Missing workflow ID for approval.",
-            "error"
-        );
-
+        showToast("Missing workflow ID for approval.");
         return;
     }
 
     try {
-
         const data = await apiRequest(
             `/workflows/${encodeURIComponent(workflowId)}/approval`,
             {
                 method: "POST",
-
                 body: JSON.stringify({
                     approved,
                     comment
@@ -548,28 +731,18 @@ async function approveWorkflow(
             }
         );
 
-        showMessage(
+        showToast(
             approved
-                ? "Workflow approved successfully."
-                : "Workflow rejected successfully.",
-            "success"
+                ? "Approval accepted."
+                : "Rejection accepted."
         );
 
         await loadWorkflows();
-
         return data;
 
     } catch (error) {
-
-        console.error(
-            "Approval error:",
-            error
-        );
-
-        showMessage(
-            error.message,
-            "error"
-        );
+        console.error("Approval error:", error);
+        showToast(error.message);
     }
 }
 
@@ -579,52 +752,53 @@ async function approveWorkflow(
 ========================================= */
 
 async function cancelWorkflow(workflowId) {
-
     if (!workflowId) {
-
-        showMessage(
-            "Missing workflow ID for cancellation.",
-            "error"
-        );
-
+        showToast("Missing workflow ID for cancellation.");
         return;
     }
 
-    if (!confirm(
-        "Are you sure you want to cancel this workflow?"
-    )) {
+    if (!confirm("Delete this workflow record?")) {
         return;
     }
 
     try {
-
         const data = await apiRequest(
             `/workflows/${encodeURIComponent(workflowId)}`,
-            {
-                method: "DELETE"
-            }
+            { method: "DELETE" }
         );
 
-        showMessage(
-            "Workflow cancelled or deleted successfully.",
-            "success"
-        );
-
+        showToast("Workflow deleted.");
         await loadWorkflows();
-
         return data;
 
     } catch (error) {
+        console.error("Cancellation error:", error);
+        showToast(error.message);
+    }
+}
 
-        console.error(
-            "Cancellation error:",
-            error
-        );
 
-        showMessage(
-            error.message,
-            "error"
-        );
+/* =========================================
+   HEALTH CHECK
+========================================= */
+
+async function checkHealth() {
+    const status = getElement("connectionStatus");
+
+    try {
+        const data = await apiRequest("/health");
+
+        if (status) {
+            status.textContent =
+                data.status === "online"
+                    ? "Connected"
+                    : "Degraded";
+        }
+
+    } catch (error) {
+        if (status) {
+            status.textContent = "Offline";
+        }
     }
 }
 
@@ -634,33 +808,42 @@ async function cancelWorkflow(workflowId) {
 ========================================= */
 
 function initializeDashboard() {
+    console.log("Initializing NEXUS QA dashboard...");
 
-    console.log(
-        "Initializing NEXUS QA dashboard..."
-    );
+    // #region agent log
+    fetch('http://127.0.0.1:7515/ingest/747c7507-0d23-414b-a4ef-8b041e2eaa7f',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5eaa0b'},body:JSON.stringify({sessionId:'5eaa0b',runId:'post-fix',hypothesisId:'B',location:'app.js:initializeDashboard',message:'dashboard init without duplicate create handler',data:{statWorkflows:Boolean(document.getElementById('statWorkflows')),workflowTable:Boolean(document.getElementById('workflowTable')),runForm:Boolean(document.getElementById('runForm'))},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
 
-    const form = getElement(
-        "runForm",
-        "workflowForm",
-        "createWorkflowForm"
-    );
+    document.querySelectorAll(".nav-link").forEach((link) => {
+        link.addEventListener("click", (event) => {
+            event.preventDefault();
+            window.location.hash = `#${link.dataset.section}`;
+            syncHash();
+        });
+    });
 
-    if (form && !form.dataset.workflowHandlerAttached) {
+    window.addEventListener("hashchange", syncHash);
 
-        form.addEventListener(
-            "submit",
-            createWorkflow
-        );
-
-        form.dataset.workflowHandlerAttached = "true";
+    const refreshBtn = getElement("refreshBtn");
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", () => {
+            loadWorkflows();
+            checkHealth();
+        });
     }
 
-    // Load existing workflows
+    const findingSelect = getElement("findingWorkflow");
+    if (findingSelect) {
+        findingSelect.addEventListener("change", () => {
+            renderFindingsForWorkflow(findingSelect.value);
+        });
+    }
+
+    syncHash();
+    checkHealth();
     loadWorkflows();
 
-    console.log(
-        "NEXUS QA dashboard initialized successfully."
-    );
+    console.log("NEXUS QA dashboard initialized successfully.");
 }
 
 
@@ -668,11 +851,12 @@ function initializeDashboard() {
    GLOBAL FUNCTION EXPORTS
 ========================================= */
 
-window.createWorkflow = createWorkflow;
 window.loadWorkflows = loadWorkflows;
 window.loadWorkflowDetails = loadWorkflowDetails;
 window.approveWorkflow = approveWorkflow;
 window.cancelWorkflow = cancelWorkflow;
+window.refreshDashboard = refreshDashboard;
+window.showToast = showToast;
 
 
 /* =========================================
@@ -680,15 +864,11 @@ window.cancelWorkflow = cancelWorkflow;
 ========================================= */
 
 if (document.readyState === "loading") {
-
     document.addEventListener(
         "DOMContentLoaded",
         initializeDashboard,
         { once: true }
     );
-
 } else {
-
     initializeDashboard();
-
 }

@@ -1,13 +1,21 @@
-.env
-.venv/
-__pycache__/
-*.pyc
-data/
-workspaces/
-*.db
 
+# Environment
+.env
 venv/
-*.sqlite
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Database
+*.db
 *.sqlite3
-*.sqlite-shm
-*.sqlite-wal
+
+# Local workspaces
+workspaces/
+
+# IDE
+.vscode/
+.idea/

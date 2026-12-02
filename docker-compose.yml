@@ -1,0 +1,11 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: qa_password
+      POSTGRES_DB: qa_engine
+    ports: ["5432:5432"]
+    volumes: [qa_pgdata:/var/lib/postgresql/data]
+volumes:
+  qa_pgdata:

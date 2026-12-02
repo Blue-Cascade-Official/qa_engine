@@ -17,5 +17,5 @@ if (-not (Test-Path ".env")) {
     Write-Host "Created .env. Add OPENAI_API_KEY before starting AI workflows."
 }
 
-Write-Host "Starting NEXUS QA at http://127.0.0.1:8000"
-& $Python -m uvicorn app:app --host 127.0.0.1 --port 8000
+Write-Host "Starting QA ENGINE on port 8000 (all interfaces)"
+& $Python -m uvicorn main:app --host 0.0.0.0 --port 8000

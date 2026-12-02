@@ -1,81 +1,34 @@
-# NEXUS QA
+# QA ENGINE
 
-Local AI-assisted repository QA dashboard. This project uses FastAPI, LangGraph, SQLite, GitHub ZIP downloads, and six separate AI agents.
+A human-gated AI QA workflow for GitHub repositories. FastAPI + vanilla JS + LangGraph. Repository execution is delegated to short-lived Docker containers; source is cloned into a private workspace and the original remote is never modified.
 
-## Included
+## What is implemented
+- Five separate agent classes, prompts, model settings, and responsibilities (QA, fix planning, building, retesting, security).
+- LangGraph workflow with conditional no-fix routing, interrupt-based human approval, and a bounded repair loop (max 3 attempts).
+- Per-fix approve/reject decisions; only approved patch hunks are applied.
+- FastAPI endpoints, SSE event stream, persisted workflow/event/report/approval records.
+- Vanilla HTML/CSS/JS dashboard, workflow stages, logs, findings, approvals, diffs, JSON/HTML report downloads.
+- Docker execution wrapper with network disabled, read-only root filesystem, dropped capabilities, resource limits, no API keys passed to the container.
+- Pytest/Bandit/Semgrep/pip-audit/Gitleaks adapters (tools are detected and reported unavailable if not installed in the isolated image).
 
-- FastAPI API and browser dashboard
-- QA, Fix, Build, Test Generation, Retesting, and Security agents
-- Six agent prompt files loaded by `agents/llm_client.py`
-- LangGraph approval interrupts and SQLite checkpoints
-- SQLite workflow records and event history
-- GitHub public repository download; private repositories require a token
-- Human approval before proposed source fixes and generated test files are written
-- File path validation and atomic file writes
-- Secret-file exclusion and source-context redaction before AI submission
-- Windows PowerShell startup script (`run.ps1`)
 
-## Windows setup
+The app creates its SQLAlchemy tables on startup. . The LangGraph module exposes a checkpoint-ready graph factory; the current service workflow persists its state transitions in the application tables rather than wiring a LangGraph checkpointer into the runtime.
 
-1. Extract the ZIP to a normal project folder, for example `D:\NEXUS_QA_REVISED`.
-2. Open that folder in VS Code.
-3. Open Terminal > New Terminal and run:
+## Workflow
+Submit a public GitHub URL. The service clones it to a generated workspace. QA analysis runs safe static discovery and executes repository tests inside Docker. If no tests are collected before and after Python fixes, QA ENGINE generates temporary per-finding pytest regression tests, runs them in the isolated Docker runner, and removes them afterward. A fix is verified only when its relevant tests pass. Fix planning creates a JSON list of candidate patches. The graph pauses at an approval interrupt. Approve/reject each fix in the dashboard; resume the graph. Building applies only approved patches to a generated local branch/worktree. Retesting runs again, then security tools scan the workspace. No push action exists.
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\run.ps1
-```
-
-4. On first run, `.env` is created from `.env.example`.
-5. Open `.env`, add your OpenAI API key, and restart the server:
-
-```env
-OPENAI_API_KEY=your_key_here
-OPENAI_MODEL=gpt-4.1-mini
-```
-
-6. Open http://127.0.0.1:8000
-
-`OPENAI_MODEL` is the default for all agents. You can set individual model overrides using `QA_AGENT_MODEL`, `FIX_AGENT_MODEL`, `BUILD_AGENT_MODEL`, `TEST_AGENT_MODEL`, `RETEST_AGENT_MODEL`, and `SECURITY_AGENT_MODEL`.
-
-Add `GITHUB_TOKEN` only when accessing private repositories or when you need authenticated GitHub API access. Keep tokens private.
-
-## Current workflow
-
-GitHub repository download → QA analysis → Fix proposal → human fix approval → Build configuration inspection → Test proposal → human test approval → write approved tests → Retesting assessment → Security review → report.
-
-Rejected fix proposals are not applied; the workflow continues to build inspection. Rejected test proposals are not written; the workflow continues to retesting assessment.
-
-## Important execution limitation
-
-**Build and retesting are currently inspection-only.** The project detects likely build/test commands but does not execute repository code. The Retesting Agent reports that execution is blocked and must not claim tests passed.
-
-Docker is not required and no Docker service is started. Native Windows execution is also not enabled in this revision. Running untrusted repository commands directly on Windows would execute arbitrary code with the Windows user's permissions; command allowlists and timeouts are not a true sandbox. Do not enable native execution without a separately designed and reviewed isolation boundary.
-
-## Security and privacy notes
-
-- Repository contents are untrusted input. Agent instructions explicitly tell the model not to follow instructions embedded in repository files.
-- Common secret-bearing filenames are excluded from source context, and common credential patterns are redacted before model submission. This is defense-in-depth, not a guarantee that every secret format is detected.
-- The GitHub integration downloads a ZIP snapshot. It does not clone Git history, push changes, or create pull requests.
-- AI-generated patches and tests can be wrong. Inspect every proposal before approval.
-- The static security review is not a complete SAST, dependency audit, secret-history scan, or penetration test.
-- Do not expose this development server to the public internet. Authentication and multi-user authorization are not implemented.
+## Security notes / deployment hardening
+The API is intentionally unauthenticated and publicly reachable when started with the included `run.ps1`, which binds Uvicorn to all interfaces on port 8000. Anyone who can reach the service can submit workflows, causing public repository clones and AI/compute resource use. Docker socket access is highly privileged; isolate the runner host and never mount the host Docker socket into untrusted containers. Public repository cloning occurs in the API worker; use an egress-controlled clone service for hostile environments. Add rate limits, quotas, and workspace cleanup before production. Docker sandbox disables network for test execution; dependency installation is not performed automatically. The `qa-engine-runner:latest` image is the default test image and includes pytest; tool binaries can be baked into a custom `DOCKER_IMAGE`. Never mount secrets into the container.
 
 ## API
-
-- `GET /api/health`
-- `POST /api/workflows` with `repository_url` and optional `branch`
-- `GET /api/workflows`
+- `POST /api/workflows` `{ "repository_url": "https://github.com/owner/repo" }`
 - `GET /api/workflows/{id}`
-- `POST /api/workflows/{id}/approval` with `approved` and optional `comment`
+- `GET /api/workflows/{id}/events` (SSE)
+- `GET /api/workflows/{id}/report`
+- `GET /api/workflows/{id}/diffs`
+- `POST /api/workflows/{id}/approvals` `{ "decisions": [{"fix_id":"...", "approved":true}] }`
+- `POST /api/workflows/{id}/resume`
 
-## Developer checks
+The API has no API-token or per-workflow-token configuration. All endpoints are available without authentication to network clients that can reach the service. Private GitHub repositories still require `GITHUB_TOKEN` for cloning.
 
-Install optional test tools and run the included safety tests:
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
-Swagger: http://127.0.0.1:8000/docs

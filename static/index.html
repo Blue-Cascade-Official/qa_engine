@@ -40,7 +40,7 @@
       <p>Repository inspection and AI analysis. Code execution must be separately secured and enabled.</p>
     </div>
 
-    <div class="sidebar-footer">NEXUS QA <span>v2.2</span></div>
+    <div class="sidebar-footer">NEXUS QA <span>v2.3</span></div>
   </aside>
 
   <main class="main-content">
@@ -312,7 +312,16 @@
         );
       }
 
-      if (!result.id) {
+      // #region agent log
+      fetch('http://127.0.0.1:7515/ingest/747c7507-0d23-414b-a4ef-8b041e2eaa7f',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5eaa0b'},body:JSON.stringify({sessionId:'5eaa0b',runId:'post-fix',hypothesisId:'A',location:'index.html:inline-submit',message:'create response shape',data:{status:response.status,keys:Object.keys(result||{}),hasId:Boolean(result&&result.id),hasWorkflowId:Boolean(result&&result.workflow_id),success:result&&result.success},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
+
+      const workflowId = result.workflow_id || result.id;
+
+      if (!workflowId) {
+        // #region agent log
+        fetch('http://127.0.0.1:7515/ingest/747c7507-0d23-414b-a4ef-8b041e2eaa7f',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5eaa0b'},body:JSON.stringify({sessionId:'5eaa0b',runId:'post-fix',hypothesisId:'A',location:'index.html:missing-id-branch',message:'rejecting create due to missing workflow id',data:{keys:Object.keys(result||{})},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
         throw new Error("Server response did not contain a workflow ID.");
       }
 
@@ -325,19 +334,26 @@
         await loadWorkflows();
       }
 
+      // #region agent log
+      fetch('http://127.0.0.1:7515/ingest/747c7507-0d23-414b-a4ef-8b041e2eaa7f',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5eaa0b'},body:JSON.stringify({sessionId:'5eaa0b',runId:'post-fix',hypothesisId:'E',location:'index.html:post-create-refresh',message:'refresh helpers availability',data:{workflowId:workflowId,hasLoadWorkflows:typeof loadWorkflows==='function',hasRefreshDashboard:typeof refreshDashboard==='function',hasShowToast:typeof showToast==='function'},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
+
       if (typeof refreshDashboard === "function") {
-        await refreshDashboard();
+        refreshDashboard();
       }
 
       if (typeof showToast === "function") {
-        showToast("Workflow created: " + result.id);
+        showToast("Workflow created: " + workflowId);
       } else {
         const toast = document.getElementById("toast");
-        toast.textContent = "Workflow created: " + result.id;
+        toast.textContent = "Workflow created: " + workflowId;
         toast.classList.add("show");
       }
 
     } catch (error) {
+      // #region agent log
+      fetch('http://127.0.0.1:7515/ingest/747c7507-0d23-414b-a4ef-8b041e2eaa7f',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5eaa0b'},body:JSON.stringify({sessionId:'5eaa0b',runId:'post-fix',hypothesisId:'A',location:'index.html:create-catch',message:'create form error',data:{error:String(error&&error.message||error)},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       errorBox.textContent = error.message;
       console.error("NEXUS QA submission error:", error);
 

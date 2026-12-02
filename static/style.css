@@ -93,10 +93,11 @@ button { cursor: pointer; }
 .status-warning { background: #3b3020; color: #f2cb78; }
 .status-danger { background: #40232c; color: #ff929e; }
 .status-blocked { background: #29283d; color: #b8a8ff; }
-.recent-item { padding: 11px 0; border-bottom: 1px solid #202d42; cursor: pointer; }
+.recent-item { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; padding: 11px 0; border: 0; border-bottom: 1px solid #202d42; background: transparent; color: inherit; cursor: pointer; }
 .recent-item:last-child { border-bottom: 0; }
 .recent-item b { display: block; font-size: 12px; overflow-wrap: anywhere; }
 .recent-item small { display: block; margin-top: 5px; color: var(--muted); font-size: 10px; }
+.code-block { white-space: pre-wrap; overflow-wrap: anywhere; color: #b9c8dc; background: #0a1220; padding: 12px; border-radius: 7px; max-height: 360px; overflow: auto; font-size: 10px; line-height: 1.6; }
 .permissions-panel { margin-bottom: 20px; }
 .permission-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
 .permission-item { display: flex; align-items: center; gap: 10px; padding: 13px 0; border-top: 1px solid #202d42; min-width: 0; }
